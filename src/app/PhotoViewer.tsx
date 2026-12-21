@@ -62,7 +62,11 @@ export function PhotoViewer({ src, alt, full, onClose, rotation = 0, onRotation 
 
   // Новое фото — вписываем: в панели по ширине, в полноэкранном режиме целиком
   useLayoutEffect(() => { if (nat) fit(full ? 'page' : 'width', rotation); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [nat]);
-  useEffect(() => { setNat(undefined); }, [src]);
+  // Картинка из памяти успевает загрузиться раньше этого сброса, и второго onLoad не будет — берём размер сразу
+  useEffect(() => {
+    const img = box.current?.querySelector('img');
+    setNat(img?.complete && img.naturalWidth ? { w: img.naturalWidth, h: img.naturalHeight } : undefined);
+  }, [src]);
   // Окно поменяло размер (свернули фото, повернули телефон) — держим изображение в границах
   useEffect(() => {
     const el = box.current;

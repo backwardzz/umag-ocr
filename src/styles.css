@@ -30,13 +30,13 @@
 }
 
 :root[data-theme='dark'] {
-  --bg: #11131a;
-  --surface: #1a1d27;
-  --surface-2: #222633;
-  --border: #2b2f3e;
+  --bg: #050609;
+  --surface: #10121a;
+  --surface-2: #181b26;
+  --border: #242836;
   --border-strong: #3a3f52;
   --text: #e5e7ef;
-  --muted: #9298ab;
+  --muted: #a5abbf;
   --primary: #7c76ff;
   --primary-hover: #918cff;
   --primary-soft: #272650;
@@ -52,10 +52,54 @@
   --backdrop: rgba(0, 0, 0, 0.6);
   --modal-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
   --hover: rgba(255, 255, 255, 0.06);
-  --seg-bg: #12141b;
+  --seg-bg: #08090e;
   --tip-bg: #2e3345;
   color-scheme: dark;
 }
+
+/* ---------- глубина (только тёмная тема) ----------
+   Снизу вверх: свечение по краям (дальний и ближний слой) → темнота со смещённой серединой → зерно от полос на градиенте.
+   Шапка и боковая панель полупрозрачные: это передний слой, свечение видно сквозь них. */
+.depth { display: none; }
+:root[data-theme='dark'] .depth {
+  --px: 0; --py: 0;
+  display: block; position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  background: #14162a;
+}
+.depth__layer { position: absolute; inset: -6%; transition: transform 0.9s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.depth__layer--far { transform: translate(calc(var(--px) * -14px), calc(var(--py) * -10px)); }
+.depth__layer--near { transform: translate(calc(var(--px) * -44px), calc(var(--py) * -32px)); }
+.depth__glow { position: absolute; border-radius: 50%; animation: drift 38s ease-in-out infinite alternate; }
+/* четыре пятна намеренно разные по размеру, цвету и силе */
+.depth__glow--a { left: -18%; top: -34%; width: 74%; height: 92%; background: radial-gradient(closest-side, #5a52e6, rgba(90, 82, 230, 0.45) 45%, transparent); --dx: 5%; --dy: 7%; --r: 8deg; }
+.depth__glow--b { right: -22%; bottom: -30%; width: 66%; height: 104%; background: radial-gradient(closest-side, #6a3fd0, rgba(94, 60, 200, 0.4) 50%, transparent); --dx: -7%; --dy: -5%; --r: -10deg; animation-duration: 47s; }
+.depth__glow--c { right: -9%; top: -24%; width: 40%; height: 56%; background: radial-gradient(closest-side, rgba(78, 112, 232, 0.72), rgba(70, 90, 214, 0.3) 52%, transparent); --dx: -16%; --dy: 8%; --r: 0deg; animation-duration: 29s; }
+.depth__glow--d { left: -12%; bottom: -26%; width: 38%; height: 52%; background: radial-gradient(closest-side, rgba(52, 78, 170, 0.6), transparent); --dx: 14%; --dy: -9%; --r: 0deg; animation-duration: 33s; }
+.depth__layer--void {
+  transform: translate(calc(var(--px) * 26px), calc(var(--py) * 18px));
+  background:
+    radial-gradient(50% 54% at 56% 47%, #030406 46%, rgba(3, 4, 6, 0.8) 68%, transparent),
+    radial-gradient(36% 50% at 37% 63%, #030406 34%, rgba(3, 4, 6, 0.66) 64%, transparent),
+    radial-gradient(30% 34% at 74% 30%, rgba(3, 4, 6, 0.85) 26%, transparent),
+    rgba(3, 4, 6, 0.12);
+}
+.depth__grain {
+  position: absolute; inset: 0; opacity: 0.045; mix-blend-mode: overlay;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+@keyframes drift { to { transform: translate(var(--dx), var(--dy)) rotate(var(--r)) scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .depth__glow { animation: none; } }
+
+:root[data-theme='dark'] .topbar {
+  background: rgba(26, 29, 45, 0.42); border-bottom-color: rgba(150, 146, 255, 0.14);
+  backdrop-filter: blur(18px);
+}
+:root[data-theme='dark'] .sidebar { background: linear-gradient(100deg, rgba(26, 29, 45, 0.5), rgba(10, 11, 18, 0.35)); border-right-color: rgba(150, 146, 255, 0.1); }
+:root[data-theme='dark'] .upload { background: rgba(8, 9, 14, 0.55); }
+:root[data-theme='dark'] .upload--over { background: var(--primary-soft); }
+:root[data-theme='dark'] .brand__section, :root[data-theme='dark'] .sidebar .doccard__meta:not(.doccard__meta--err) { color: #b6bbcd; }
+:root[data-theme='dark'] .photo__view { background: #07080c; }
+:root[data-theme='dark'], :root[data-theme='dark'] * { scrollbar-color: rgba(140, 136, 220, 0.4) transparent; }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
@@ -401,6 +445,16 @@ a.brand:hover { text-decoration: none; }
   .docview__body { grid-template-columns: 1fr; }
   .photo { position: static; max-height: none; }
   .photo:not(.photo--collapsed) { height: 60vh; }
+}
+/* подписи в шапке не помещаются — остаются значки (название — во всплывающей подсказке) */
+@media (max-width: 1000px) {
+  .topbar .hide-sm { display: none; }
+}
+@media (max-width: 420px) {
+  .app .topbar { gap: 0; padding: 8px; }
+  .topbar .brand { margin-right: 4px; }
+  .topbar__nav .btn--ghost, .topbar__end .btn--ghost { padding: 0 7px; }
+  .topbar .brand__section { display: none; }
 }
 @media (max-width: 760px) {
   .layout { grid-template-columns: 1fr; }

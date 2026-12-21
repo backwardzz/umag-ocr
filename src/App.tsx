@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Depth } from './app/Depth';
 import { recognizeInvoice, isAbort } from './ocr/engine';
 import { parseDocument } from './core/parse';
 import { isPdf, pdfToPages } from './ocr/pdf';
@@ -16,7 +17,7 @@ import { DocList } from './app/DocList';
 import { DocView } from './app/DocView';
 import { SettingsDrawer } from './app/SettingsDrawer';
 import { HelpModal } from './app/HelpModal';
-import { IconAutoTheme, IconBack, IconBook, IconHelp, IconMoon, IconSettings, IconSun } from './app/Icons';
+import { IconAutoTheme, IconBack, IconBook, IconDownload, IconHelp, IconMoon, IconSettings, IconSun } from './app/Icons';
 import { FormatsList, FORMATS_COUNT } from './app/FormatsList';
 import { THEME_LABEL, useTheme, type ThemePref } from './app/theme';
 import { saudaBase, saudaOverride } from './core/sauda';
@@ -298,6 +299,7 @@ export default function App() {
 
   return (
     <div className="app">
+      <Depth />
       <header className="topbar">
         <a className="brand" href={saudaDocs} title="Вернуться в Sauda — к приёмкам">
           <span className="brand__mark" aria-hidden>S</span>
@@ -311,8 +313,8 @@ export default function App() {
         </nav>
         <div className="topbar__end">
           {doneDocs.length > 1 && (
-            <button type="button" className="btn btn--ghost" onClick={() => downloadBlob(toReportBlob(doneDocs), 'Отчёт_по_накладным.xlsx')}>
-              Отчёт по всем
+            <button type="button" className="btn btn--ghost" onClick={() => downloadBlob(toReportBlob(doneDocs), 'Отчёт_по_накладным.xlsx')} aria-label="Отчёт по всем" title="Отчёт по всем накладным">
+              <IconDownload /> <span className="hide-sm">Отчёт по всем</span>
             </button>
           )}
           <button type="button" className="icon-btn" onClick={() => setTheme(NEXT_THEME[theme])}
