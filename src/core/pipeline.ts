@@ -5,6 +5,7 @@
  *     «только цифры». Так Tesseract не путает цифры с буквами и не смешивает
  *     соседние столбцы; прочтения обоих проходов голосуют при сверке строки.
  *  3. Разбор накладной.
+ *  4. Если итог не сошёлся — всё то же вторым движком (PaddleOCR), берётся лучший результат.
  */
 import type { Gray } from './image';
 import type { OcrLine, OcrPage, OcrStrip } from './ocrTypes';
@@ -85,6 +86,39 @@ export async function recognizePage(
     }
   }
   return best;
+}
+
+/**
+ * Распознавание с перепроверкой: если с основным движком сумма строк не сошлась с «Итого» (или итог не найден),
+ * фото читает второй движок, и остаётся более правдоподобный разбор целиком (при равенстве — основной).
+ * Второй движок необязателен: не загрузился — работаем с тем, что есть. isAbort — ошибка отмены, её не глотаем.
+ */
+export async function recognizeWithBackup(
+  image: Gray, extra: PageExtra, recognize: Recognizer, backup: Recognizer,
+  opts: {
+    onStage?: (stage: string, fraction: number) => void;
+    onBackup?: () => void;
+    rotated?: Rotated;
+    hint?: FormatHint;
+    wider?: () => Promise<{ image: Gray; extra: PageExtra } | null>;
+    isAbort?: (err: unknown) => boolean;
+  } = {},
+): Promise<{ page: OcrPage; doc: ParsedDoc; image: Gray }> {
+  const { onStage, onBackup, rotated, hint, wider, isAbort } = opts;
+  const main = await recognizePage(image, extra, recognize, onStage, rotated, hint, wider);
+  if (totalsMatch(main.doc)) return main;
+  onBackup?.();
+  try {
+    // Берём тот вариант обработки фото (поворот, край листа), который выбрал основной движок:
+    // ещё один полный прогон второго движка удваивал бы ожидание
+    const { rules, charHeight } = main.page;
+    const alt = await recognizePage(main.image, { rules, charHeight }, backup, undefined, rotated, hint);
+    if (docScore(alt.doc) > docScore(main.doc)) return { ...alt, page: { ...alt.page, engine: 'paddle' } };
+  } catch (err) {
+    if (isAbort?.(err)) throw err;
+    console.warn('Второй движок OCR недоступен:', err);
+  }
+  return main;
 }
 
 const totalsMatch = (doc: ParsedDoc) => doc.issues.some((i) => i.kind === 'totals' && i.level === 'info');

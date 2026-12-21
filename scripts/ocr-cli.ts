@@ -1,6 +1,6 @@
 /**
  * Прогон фото через тот же конвейер, что и в браузере, но в Node.
- *   npm run ocr -- samples/1.jpg [--psm 6] [--text] [--hint "<поставщик первого листа>"]
+ *   npm run ocr -- samples/1.jpg [--psm 6] [--text] [--no-backup] [--hint "<поставщик первого листа>"]
  * Сохраняет предобработанное изображение в out/ и OCR-результат в samples/*.ocr.json
  * (его потом используют тесты парсеров, чтобы не гонять OCR каждый раз).
  */
@@ -9,9 +9,11 @@ import path from 'node:path';
 import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
 import { createWorker, PSM } from 'tesseract.js';
+import * as ort from 'onnxruntime-web/wasm';
 import { preprocess, grayToRGBA, rotate90, type Gray } from '../src/core/image';
 import { toOcrPage } from '../src/core/ocrTypes';
-import { recognizePage, type Recognizer } from '../src/core/pipeline';
+import { recognizePage, recognizeWithBackup, type Recognizer } from '../src/core/pipeline';
+import { paddleRecognize, type PaddleModels, type RunModel } from '../src/core/paddle';
 import { printDoc } from './print';
 
 const args = process.argv.slice(2);
@@ -101,6 +103,22 @@ const recognize: Recognizer = async (img, opts) => {
   return toOcrPage(data, img.w, img.h).lines;
 };
 
+/** Второй движок (PaddleOCR) — как в браузере: загружается, только если итог не сошёлся */
+ort.env.wasm.numThreads = 1; // как в браузере
+ort.env.wasm.wasmBinary = new Uint8Array(fs.readFileSync('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm')).buffer; // fetch в Node не читает файлы
+let paddle: Promise<PaddleModels> | undefined;
+const session = async (f: string): Promise<RunModel> => {
+  const s = await ort.InferenceSession.create(new Uint8Array(fs.readFileSync(`public/paddle/${f}`)), { executionProviders: ['wasm'], logSeverityLevel: 3 });
+  return async (input, dims) => {
+    const out = (await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', input, dims) }))[s.outputNames[0]];
+    return { data: out.data as Float32Array, dims: out.dims };
+  };
+};
+const backup: Recognizer = async (img, opts) => {
+  paddle ??= (async () => ({ dict: JSON.parse(fs.readFileSync('public/paddle/dict.json', 'utf8')) as string[], det: await session('det.onnx'), rec: await session('rec.onnx') }))();
+  return paddleRecognize(img, await paddle, opts.whitelist);
+};
+
 for (const file of files) {
   const t0 = Date.now();
   const img = decode(file);
@@ -108,18 +126,23 @@ for (const file of files) {
   const t1 = Date.now();
   const base = path.basename(file).replace(/\.\w+$/, '');
   fs.writeFileSync(path.join('out', `${base}.pre.png`), toPng(pre.image));
-  const { page, doc, image } = await recognizePage(pre.image, { rules: pre.rules, charHeight: pre.charHeight * pre.scale }, recognize, undefined, async (cw) => {
+  const extra = { rules: pre.rules, charHeight: pre.charHeight * pre.scale };
+  const rotated = async (cw: boolean) => {
     const r = rotate90(img.data, img.width, img.height, cw);
     const p = preprocess(r.data, r.width, r.height);
     return { image: p.image, extra: { rules: p.rules, charHeight: p.charHeight * p.scale } };
-  }, hint, async () => {
+  };
+  const wider = async () => {
     const p = preprocess(img.data, img.width, img.height, { keepPaperBorder: true });
     return p.borderAdded ? { image: p.image, extra: { rules: p.rules, charHeight: p.charHeight * p.scale } } : null;
-  });
+  };
+  const { page, doc, image } = args.includes('--no-backup')
+    ? await recognizePage(pre.image, extra, recognize, undefined, rotated, hint, wider)
+    : await recognizeWithBackup(pre.image, extra, recognize, backup, { rotated, hint, wider });
   if (image !== pre.image) fs.writeFileSync(path.join('out', `${base}.pre.png`), toPng(image));
   const t2 = Date.now();
   fs.writeFileSync(file.replace(/\.\w+$/, '.ocr.json'), JSON.stringify(page, null, 1));
-  console.log(`===== ${file}: pre ${t1 - t0}ms (char ${pre.charHeight}px, scale ${pre.scale.toFixed(2)}), ocr ${t2 - t1}ms, strips ${page.strips?.length ?? 0}`);
+  console.log(`===== ${file}: pre ${t1 - t0}ms (char ${pre.charHeight}px, scale ${pre.scale.toFixed(2)}), ocr ${t2 - t1}ms, strips ${page.strips?.length ?? 0}${page.engine ? `, взят ${page.engine}` : ''}`);
   if (args.includes('--text')) console.log(page.lines.map((l) => l.text).join('\n'));
   printDoc(doc);
 }

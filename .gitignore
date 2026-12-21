@@ -5,6 +5,7 @@ out/
 # Движок и модели OCR скачиваются при npm install (scripts/copy-ocr-assets.mjs)
 public/tesseract/
 public/pdfjs/
+public/paddle/
 # Реальные накладные (фото и распознанный текст с БИН, названиями, суммами).
 # Уберите эту строку, только если репозиторий приватный.
 samples/

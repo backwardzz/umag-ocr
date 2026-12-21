@@ -10,7 +10,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "ocr": "tsx scripts/ocr-cli.ts",
-    "test": "tsx scripts/test-units.ts && tsx scripts/test-catalog-names.ts && tsx scripts/test-parsers.ts",
+    "test": "tsx scripts/test-units.ts && tsx scripts/test-backup.ts && tsx scripts/test-catalog-names.ts && tsx scripts/test-parsers.ts",
     "catalog": "tsx scripts/eval-catalog.ts",
     "apk": "npm run build && npx cap sync android && cd android && gradlew.bat assembleDebug"
   },
@@ -20,6 +20,7 @@
     "@capacitor/core": "^6.2.0",
     "@capacitor/filesystem": "^6.0.2",
     "@capacitor/share": "^6.0.3",
+    "onnxruntime-web": "^1.31.1",
     "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

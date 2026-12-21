@@ -1,15 +1,18 @@
 /**
  * Распознавание фото накладной в браузере:
- * фото -> (воркер) предобработка -> Tesseract (rus+eng) в два прохода -> разбор формата.
+ * фото -> (воркер) предобработка -> Tesseract (rus+eng) в два прохода -> разбор формата;
+ * итог не сошёлся -> то же фото читает PaddleOCR, остаётся лучший разбор.
  */
 import { createWorker, type Worker as TessWorker, PSM } from 'tesseract.js';
 import { Capacitor } from '@capacitor/core';
 import { toOcrPage, type OcrPage } from '../core/ocrTypes';
-import { recognizePage, type Recognizer } from '../core/pipeline';
+import { recognizeWithBackup, type Recognizer } from '../core/pipeline';
 import { grayToRGBA, type Gray } from '../core/image';
 import type { ParsedDoc } from '../core/types';
 import type { FormatHint } from '../core/parse';
 import type { PreprocessRequest, PreprocessResponse } from './preprocess.worker';
+import type { PaddleRequest, PaddleResponse } from './paddle.worker';
+import type { OcrLine } from '../core/ocrTypes';
 
 export interface RecognizeResult {
   page: OcrPage;
@@ -71,6 +74,34 @@ function preprocessInWorker(img: ImageData, keepPaperBorder = false): Promise<Pr
   });
 }
 
+let paddleWorker: Worker | null = null;
+let paddleSeq = 0;
+/** Второй движок: воркер создаётся при первом обращении, тогда же скачиваются движок и модели */
+function paddleInWorker(g: Gray, whitelist?: string): Promise<OcrLine[]> {
+  const w = (paddleWorker ??= new Worker(new URL('./paddle.worker.ts', import.meta.url), { type: 'module' }));
+  const id = ++paddleSeq;
+  return new Promise((resolve, reject) => {
+    const done = () => { w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr); };
+    const onMsg = (e: MessageEvent<PaddleResponse>) => {
+      if (e.data.id !== id) return;
+      done();
+      if (e.data.lines) resolve(e.data.lines);
+      else reject(new Error(e.data.error));
+    };
+    const onErr = (e: ErrorEvent) => { done(); reject(new Error(e.message || 'PaddleOCR не запустился')); };
+    w.addEventListener('message', onMsg);
+    w.addEventListener('error', onErr);
+    const req: PaddleRequest = { id, base: new URL(`${BASE}paddle`, location.href).href, w: g.w, h: g.h, d: g.d, whitelist };
+    w.postMessage(req);
+  });
+}
+
+/** Движок занимает сотни мегабайт — после перепроверки память телефона освобождаем */
+function stopPaddle() {
+  paddleWorker?.terminate();
+  paddleWorker = null;
+}
+
 /** Декодирует фото с учётом EXIF-поворота и уменьшает слишком большие */
 export async function loadImageData(file: Blob, quarterTurns: -1 | 0 | 1 = 0): Promise<ImageData> {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -109,6 +140,7 @@ function stopWorkers() {
   const t = tessPromise;
   tessPromise = null;
   t?.then((w) => w.terminate()).catch(() => undefined);
+  stopPaddle();
   ppWorker?.terminate();
   ppWorker = null;
 }
@@ -153,18 +185,31 @@ export function recognizeInvoice(file: Blob, onProgress: Progress, signal?: Abor
         for (let i = 0; i < g.d.length; i++) g.d[i] = p.rgba[i * 4];
         return g;
       };
-      const { page, doc, image: used } = await recognizePage(image, { rules: pre.rules, charHeight: pre.charHeight }, recognize,
-        (stage, f) => { if (!signal?.aborted) onProgress(stage, 0.7 + f * 0.28); },
-        async (cw) => {
+      let backupPass = 0;
+      const backup: Recognizer = async (g, opts) => {
+        check();
+        const lines = await paddleInWorker(g, opts.whitelist);
+        check();
+        onProgress('Итог не сошёлся — перепроверяем вторым способом', Math.min(0.98, 0.72 + ++backupPass * 0.03));
+        return lines;
+      };
+      const { page, doc, image: used } = await recognizeWithBackup(image, { rules: pre.rules, charHeight: pre.charHeight }, recognize, backup, {
+        onStage: (stage, f) => { if (!signal?.aborted) onProgress(stage, 0.7 + f * 0.28); },
+        onBackup: () => { onTessProgress = null; onProgress('Итог не сошёлся — перепроверяем вторым способом', 0.72); },
+        isAbort,
+        hint,
+        rotated: async (cw) => {
           pass = 0;
           const p = await preprocessInWorker(await loadImageData(file, cw ? 1 : -1));
           check();
           return { image: toGrayImage(p), extra: { rules: p.rules, charHeight: p.charHeight } };
-        }, hint, async () => {
+        },
+        wider: async () => {
           const p = await preprocessInWorker(await loadImageData(file), true);
           check();
           return p.borderAdded ? { image: toGrayImage(p), extra: { rules: p.rules, charHeight: p.charHeight } } : null;
-        });
+        },
+      });
       const shownPng = used === image ? processedPng : await grayToPng(used);
       if (import.meta.env.DEV) {
         const g = globalThis as Record<string, unknown>;
@@ -173,7 +218,7 @@ export function recognizeInvoice(file: Blob, onProgress: Progress, signal?: Abor
       onProgress('Готово', 1);
       return { page, doc, processedUrl: URL.createObjectURL(shownPng) };
     } finally {
-      if (!signal?.aborted) onTessProgress = null;
+      if (!signal?.aborted) { onTessProgress = null; stopPaddle(); }
     }
   };
   const run = (): Promise<RecognizeResult> => {
