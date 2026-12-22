@@ -253,7 +253,10 @@ a.brand:hover { text-decoration: none; }
 .pv-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(12, 14, 22, 0.92); }
 .pv--full .pv__tools { right: 16px; bottom: 16px; }
 
-.items-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
+/* Волна из точек поверх блока (app/Wave.tsx) */
+.wave { position: absolute; z-index: 2; overflow: hidden; pointer-events: none; }
+.wave > * { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; }
+.items-panel { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
 .table-wrap { overflow-x: auto; container: items / inline-size; }
 /* Таблица всегда вмещается в свою панель: ширины колонок заданы, наименование забирает остаток */
 .items { width: 100%; table-layout: fixed; border-collapse: collapse; }

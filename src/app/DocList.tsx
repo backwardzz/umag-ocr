@@ -1,6 +1,10 @@
 import type { CatalogIndex } from '../core/catalog';
 import { summarize, money, type DocEntry } from './model';
 import { IconAlert, IconCheck, IconX } from './Icons';
+import { Wave } from './Wave';
+
+/** Волна по карточке — когда распознавание закончилось */
+const justRead = (prev: string, next: string) => prev === 'busy' && next !== 'busy';
 
 interface Props {
   docs: DocEntry[];
@@ -22,6 +26,7 @@ export function DocList({ docs, selected, catalog, onSelect, onCancel }: Props) 
         const busy = d.status === 'queued' || d.status === 'processing';
         return (
           <li key={d.id} className="doclist__item">
+            <Wave state={busy ? 'busy' : d.status} when={justRead} tone={ok ? 'ok' : 'bad'}>
             <button type="button" className={`doccard ${selected === d.id ? 'doccard--active' : ''} ${busy ? 'doccard--busy' : ''}`} onClick={() => onSelect(d.id)}>
               <img className="doccard__thumb" src={d.fileUrl} alt="" />
               <span className="doccard__body">
@@ -46,6 +51,7 @@ export function DocList({ docs, selected, catalog, onSelect, onCancel }: Props) 
                 </span>
               )}
             </button>
+            </Wave>
             {busy && (
               <button type="button" className="doccard__cancel" onClick={() => onCancel(d.id)}
                 title="Отменить распознавание и убрать фото" aria-label={`Отменить распознавание: ${d.fileName}`}>

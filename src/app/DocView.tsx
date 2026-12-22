@@ -10,9 +10,17 @@ import { saudaBase, saudaLink, saudaOverride } from '../core/sauda';
 import { downloadBlob, copyText } from './storage';
 import { isNative, openExternal, SAUDA_PUBLIC } from './native';
 import { IconCopy, IconDownload, IconTrash, IconAlert, IconCheck, IconRefresh, IconX, IconPlus } from './Icons';
+import { Wave } from './Wave';
 
 const plural = (n: number, one: string, few: string, many: string) =>
   n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
+
+/** Волна по итогу — только когда та же накладная перестала сходиться или снова сошлась */
+const totalsFlipped = (prev: string, next: string) => {
+  const [prevId, was] = prev.split('|');
+  const [id, now] = next.split('|');
+  return prevId === id && was !== 'none' && now !== 'none';
+};
 
 interface Props {
   entry: DocEntry;
@@ -162,6 +170,7 @@ export function DocView({ entry, settings, catalog, onDocChange, onItemChange, o
   const autofilled = doc.items.filter((it) => it.barcodeSource === 'catalog').length;
   const partial = s.total !== undefined && s.sum > 0 && s.total > s.sum * 1.3;
   const pending = entry.pendingPages ?? [];
+  const totals = pending.length || s.totalsOk === undefined ? 'none' : s.totalsOk ? 'ok' : 'bad';
   const sheetNo = pages.length + 1;
   const addPage = () => pageInput.current?.click();
 
@@ -247,6 +256,7 @@ export function DocView({ entry, settings, catalog, onDocChange, onItemChange, o
           <ItemsTable items={doc.items} catalog={catalog} onChange={(i, patch) => { setUndo(undefined); onItemChange(i, patch); }} onRemove={onItemRemove} onAdd={onItemAdd}
             selected={selected} onToggle={toggle} onToggleAll={(on) => setSelected(new Set(on ? doc.items.map((_, i) => i) : []))}
             onScale={(i, field, factor) => bulk([i], { kind: 'scale', field, factor })} />
+          <Wave state={`${entry.id}|${totals}`} when={totalsFlipped} tone={s.totalsOk ? 'ok' : 'bad'}>
           <div className="totals-bar">
             <span className="totals-bar__qty" title="Сумма количеств по всем строкам — как они попадут в файл для Sauda">
               Всего: <b>{qtyTotals.map((t) => `${qtyFmt(t.qty)}${t.unit ? ` ${t.unit}` : ''}`).join(' · ') || '0'}</b>
@@ -276,6 +286,7 @@ export function DocView({ entry, settings, catalog, onDocChange, onItemChange, o
               </span>
             )}
           </div>
+          </Wave>
           {autofilled > 0 && (
             <p className="autofill-note">
               <IconAlert /> Штрихкоды в {autofilled} {plural(autofilled, 'строке', 'строках', 'строках')} заполнены или исправлены автоматически
