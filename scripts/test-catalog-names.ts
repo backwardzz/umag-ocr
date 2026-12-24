@@ -6,9 +6,9 @@
  *   npx tsx scripts/test-catalog-names.ts
  */
 import { CatalogIndex, type CatalogItem } from '../src/core/catalog';
-import { itemMapCode } from '../src/core/mapping';
+import { itemMapCode, sameReading, type MappingStore } from '../src/core/mapping';
 import type { ParsedDoc, ParsedItem } from '../src/core/types';
-import { applyCatalog, applyCatalogNames, enrichDoc, fillBarcodeByName, newItem, patchItem } from '../src/app/model';
+import { applyCatalog, applyCatalogNames, applyFixes, enrichDoc, learn, switchByName, fillBarcodeByName, newItem, patchItem } from '../src/app/model';
 import { isValidEan } from '../src/core/numbers';
 import { buildRows, DEFAULT_EXPORT } from '../src/core/export';
 
@@ -138,6 +138,75 @@ console.log('Новая строка: ввели название — штрих
   const manual = patchItem(newItem(1), { barcode: '4870000000000' });
   check(typed(manual, 'чупа чупс ассорти 12г').barcode === '4870000000000', 'штрихкод, введённый вручную, не заменяется');
   check(fillBarcodeByName(patchItem(newItem(1), { name: 'чупа чупс ассорти 12г' }), doc, undefined).barcode === undefined, 'без каталога ничего не подставляется');
+}
+
+console.log('Исправление запоминается: в накладной Silver, а подставился Blue');
+{
+  const BLUE = '48744539', SILVER = '48744546';
+  const cat = new CatalogIndex([{ name: 'LD Compact Blue', barcode: BLUE }, { name: 'LD Compact Silver', barcode: SILVER }]);
+  const sk = '960740000122';
+  const mk = (...items: ParsedItem[]): ParsedDoc => ({ ...doc, items });
+  /** Как в App: правка строки 0 → что запомнилось и что стало с накладной */
+  const edit = (dc: ParsedDoc, m: MappingStore, patch: Partial<ParsedItem>, c: CatalogIndex | undefined = cat) => {
+    const e = patchItem(dc.items[0], patch);
+    const after = 'name' in patch ? fillBarcodeByName(switchByName(e, c), dc, c) : e;
+    const l = learn(m, dc, dc.items[0], after, patch);
+    const next = { ...dc, items: dc.items.map((x, i) => (i === 0 ? after : x)) };
+    return { m: l?.mapping ?? m, learned: !!l, doc: applyCatalogNames(l ? applyFixes(next, l.mapping) : next, c) };
+  };
+  const silver = (p: Partial<ParsedItem> = {}) => item({ name: 'LD Compact Silver', ...p });
+  const blue = (p: Partial<ParsedItem> = {}) => item({ name: 'LD Compact Blue', ...p });
+  const is = (it: ParsedItem, bc: string, name: string) => it.barcode === bc && it.name === name;
+
+  // код Silver прочитан как код Blue
+  const m0: MappingStore = { [`${sk}::10005001`]: { barcode: BLUE, name: 'LD Compact Blue', updated: '' } };
+  const one = enrichDoc(mk(silver({ code: '10005001' }), silver({ code: '10005001' })), m0, cat);
+  check(is(one.items[0], BLUE, 'LD Compact Blue'), 'до исправления подставляется Blue (как у пользователя)');
+  const r = edit(one, m0, { name: 'LD Compact Silver' });
+  check(is(r.doc.items[0], SILVER, 'LD Compact Silver'), 'исправили название → сменился и штрихкод');
+  check(is(r.doc.items[1], SILVER, 'LD Compact Silver'), 'вторая такая же строка этой накладной исправлена тоже');
+  const saved = JSON.parse(JSON.stringify(r.m)) as MappingStore;
+  const next = enrichDoc(mk(silver({ code: '10005001' }), blue({ code: '10005001' }), silver({ name: 'LD Compact Sllver', code: '10005001' })), saved, cat);
+  check(is(next.items[0], SILVER, 'LD Compact Silver'), 'следующая накладная: сразу Silver');
+  check(is(next.items[1], BLUE, 'LD Compact Blue'), '…а настоящий Blue остался Blue');
+  check(is(next.items[2], SILVER, 'LD Compact Silver'), '…и с ошибкой OCR в букве — тоже Silver');
+  check(saved[`${sk}::10005001`].barcode === BLUE, 'код Blue в справочнике не испорчен');
+  const other = enrichDoc({ ...mk(silver({ code: '10005001' })), supplierBin: '111111111111' }, saved, cat);
+  check(!other.items[0].readName, 'к другому поставщику исправление не применяется');
+  const back = edit(next, saved, { barcode: BLUE });
+  check(is(enrichDoc(mk(silver({ code: '10005001' })), back.m, cat).items[0], BLUE, 'LD Compact Blue'), 'передумали — новое исправление заменяет старое');
+
+  // исправили штрихкод, а не название
+  const viaCode = edit(one, m0, { barcode: SILVER });
+  check(is(enrichDoc(mk(silver({ code: '10005001' })), viaCode.m, cat).items[0], SILVER, 'LD Compact Silver'), 'исправили штрихкод → тоже запомнилось');
+
+  // в накладной напечатан штрихкод Blue
+  const printed = (bc: string, n = 'LD Compact Silver') => item({ name: n, barcode: bc, code: bc, barcodeSource: 'invoice' });
+  const p = edit(enrichDoc(mk(printed(BLUE)), {}, cat), {}, { name: 'LD Compact Silver' });
+  const pn = enrichDoc(mk(printed(BLUE), printed(BLUE, 'LD Compact Blue'), printed('4870000000000')), p.m, cat);
+  check(is(pn.items[0], SILVER, 'LD Compact Silver') && pn.items[1].barcode === BLUE, 'напечатан штрихкод Blue при названии Silver → Silver, Blue не задет');
+  check(pn.items[2].barcode === '4870000000000', 'другой напечатанный штрихкод при том же названии не заменяется');
+
+  // товара с таким названием в каталоге нет
+  const onlyBlue = new CatalogIndex([{ name: 'LD Compact Blue', barcode: BLUE }]);
+  const t = edit(enrichDoc(mk(silver({ code: '10005001' })), m0, onlyBlue), m0, { name: 'LD Compact Silver' }, onlyBlue);
+  const tn = enrichDoc(mk(silver({ code: '10005001' })), t.m, onlyBlue);
+  check(is(tn.items[0], BLUE, 'LD Compact Silver'), 'в каталоге нет Silver → запомнилось название, штрихкод прежний');
+
+  // без кода и правка других полей
+  const nc = edit(enrichDoc(mk(silver()), { [`${sk}::name:ld compact silver`]: { barcode: BLUE, name: 'LD Compact Silver', updated: '' } }, cat), {}, { name: 'LD Compact Silver' });
+  check(is(enrichDoc(mk(silver()), nc.m, cat).items[0], SILVER, 'LD Compact Silver'), 'строка без кода → запомнилось');
+  // Blue подобран автоматически по похожему названию
+  const garbled = () => mk(silver({ name: 'LD Compact Blr' }));
+  const auto = enrichDoc(garbled(), {}, cat);
+  check(auto.items[0].barcode === BLUE && auto.items[0].barcodeSource === 'catalog', 'автозаполнение ошиблось: Blue');
+  const au = edit(auto, {}, { name: 'LD Compact Silver' });
+  check(is(enrichDoc(garbled(), au.m, cat).items[0], SILVER, 'LD Compact Silver'), 'исправили автозаполнение → запомнилось');
+  const rough = edit(auto, {}, { name: 'Compact Silver' });
+  const ok = edit(rough.doc, rough.m, { barcode: rough.doc.items[0].barcode, approved: true });
+  check(is(enrichDoc(garbled(), ok.m, cat).items[0], SILVER, 'LD Compact Silver'), 'неточное название + «верно» → запомнилось');
+  check(!edit(one, m0, { qty: 5 }).learned, 'правка количества в справочник ничего не пишет');
+  check(!sameReading('LD Compact Silver', 'LD Compact Blue') && !sameReading('Pepsi 0,45', 'Pepsi 0,5') && sameReading('Compact Silver', 'compact sllver'), 'сравнение названий: цвет и объём различаются, ошибка в букве — нет');
 }
 
 console.log(fails ? `\nОшибок: ${fails}` : '\nНазвания из каталога: все проверки пройдены');

@@ -1,5 +1,5 @@
 import { isValidEan, round2, near } from '../core/numbers';
-import { itemMapCode, mapKey, supplierKey, type MapEntry, type MappingStore } from '../core/mapping';
+import { FIX, fixKey, itemMapCode, mapKey, readBarcodeOf, readNameOf, sameReading, supplierKey, type MapEntry, type MappingStore } from '../core/mapping';
 import { nameSimilarity, normalizeName, type CatalogIndex } from '../core/catalog';
 import { issue, sourceName, type Issue, type ParsedDoc, type ParsedItem } from '../core/types';
 import type { UnitRule } from '../core/export';
@@ -188,11 +188,96 @@ export function totalByVat(doc: ParsedDoc): ParsedDoc {
   };
 }
 
+/**
+ * Исправления, сделанные пользователем раньше у этого поставщика: та же строка накладной сразу получает
+ * правильный товар. Строки, исправленные вручную в этой накладной, не трогаем.
+ */
+export function applyFixes(doc: ParsedDoc, mapping: MappingStore): ParsedDoc {
+  const sk = docSupplierKey(doc);
+  const fixes = Object.entries(mapping).filter(([k]) => k.startsWith(`${sk}::${FIX}`)).map(([, v]) => v);
+  if (!fixes.length) return doc;
+  let changed = false;
+  const items = doc.items.map((it) => {
+    if (it.added || it.barcodeSource === 'manual' || it.nameSource === 'manual') return it;
+    const name = readNameOf(it);
+    const from = readBarcodeOf(it);
+    // у строки с напечатанным штрихкодом исправление действует только для этого же штрихкода
+    const fits = fixes.filter((f) => f.from === from && f.name && sameReading(name, f.name));
+    const fix = fits.find((f) => normalizeName(f.name!) === normalizeName(name)) ?? (fits.length === 1 ? fits[0] : undefined);
+    if (!fix) return it;
+    // другой товар с тем же названием: у его кода уже есть свой штрихкод
+    if (it.code && fix.code && it.code !== fix.code) {
+      const own = mapping[mapKey(sk, it.code)];
+      if (own && sameReading(name, own.name ?? '')) return it;
+    }
+    if (it.barcode === fix.barcode && (!fix.title || it.name === fix.title)) return it;
+    changed = true;
+    return {
+      ...it, readName: name, readBarcode: from,
+      ...(it.barcode === fix.barcode ? {} : {
+        barcode: fix.barcode, barcodeSource: 'mapping' as const, altBarcode: undefined, catalogMatch: undefined, ocrBarcode: undefined,
+        issues: it.issues.filter((x) => x.kind !== 'code' && x.kind !== 'fuzzy'),
+      }),
+      ...(fix.title ? { name: fix.title, invoiceName: name, nameSource: 'manual' as const } : {}),
+    };
+  });
+  return changed ? { ...doc, items } : doc;
+}
+
+/**
+ * Название исправили на другой товар каталога — меняется и штрихкод: иначе в приёмку ушёл бы
+ * прежний товар под новым названием.
+ */
+export function switchByName(it: ParsedItem, catalog?: CatalogIndex): ParsedItem {
+  const found = it.barcode ? catalog?.byName(it.name) : undefined;
+  if (!found || catalog!.get(it.barcode!) === found) return it;
+  return {
+    ...it, barcode: found.barcode, barcodeSource: 'manual', nameSource: undefined,
+    altBarcode: undefined, catalogMatch: undefined, ocrBarcode: undefined, approved: undefined,
+  };
+}
+
+/**
+ * Что запомнить после правки строки: before — до правки, after — после. Первый введённый штрихкод
+ * запоминается по коду поставщика или названию, а замена уже подставленного товара — как исправление.
+ */
+export function learn(mapping: MappingStore, doc: ParsedDoc, before: ParsedItem, after: ParsedItem, patch: Partial<ParsedItem>): { mapping: MappingStore; text: string } | undefined {
+  const sk = docSupplierKey(doc);
+  const barcode = after.barcode;
+  const code = itemMapCode(before);
+  const name = readNameOf(before);
+  if (!barcode) return undefined;
+  const entry: MapEntry = { barcode, name, supplier: doc.supplier, updated: new Date().toISOString() };
+  const from = readBarcodeOf(before);
+  const out: MappingStore = { ...mapping };
+
+  const replaced = 'barcode' in patch && !!before.barcode && before.barcode !== barcode;
+  const swapped = 'name' in patch && !!before.barcode && before.barcode !== barcode && after.barcodeSource === 'manual';
+  const renamed = 'name' in patch && !swapped && before.barcode === barcode && after.nameSource === 'manual' && !!after.name.trim();
+  // название исправили, штрихкод к нему подобрался по каталогу, и теперь его подтвердили кнопкой «верно»
+  const confirmed = 'barcode' in patch && !!before.readName && normalizeName(before.readName) !== normalizeName(sourceName(before));
+  const fixed = !before.added && normalizeName(name).length >= 4 && (replaced || swapped || renamed || confirmed);
+  if (fixed) {
+    out[fixKey(sk, name, from)] = { ...entry, title: renamed ? after.name : undefined, code: before.code, from };
+  }
+  // Код мог быть прочитан с ошибкой и принадлежать соседнему товару — его запись тогда не портим
+  const known = code ? mapping[mapKey(sk, code)] : undefined;
+  const foreign = !!known && known.barcode !== barcode && !!known.name && !sameReading(known.name, name);
+  const byCode = !!code && !from && !foreign && (swapped || ('barcode' in patch && !!patch.barcode));
+  if (byCode) out[mapKey(sk, code!)] = { ...entry, name: before.readName ?? sourceName(before) };
+  if (!fixed && !byCode) return undefined;
+  const text = renamed ? `Запомнено название «${after.name}». Штрихкод прежний: ${barcode} — проверьте, тот ли это товар`
+    : fixed ? `Запомнено исправление: «${name}» → ${barcode}`
+      : before.code ? `Запомнено: код ${before.code} → ${barcode}` : `Запомнено: «${name}» → ${barcode}`;
+  return { mapping: out, text };
+}
+
 /** Подставляет штрихкоды из справочника для строк с кодом поставщика (или по названию, если кодов нет) */
-export function applyMapping(doc: ParsedDoc, mapping: MappingStore): ParsedDoc {
+export function applyMapping(src: ParsedDoc, mapping: MappingStore): ParsedDoc {
+  const doc = applyFixes(src, mapping);
   const sk = docSupplierKey(doc);
   const byName = Object.entries(mapping).filter(([k]) => k.startsWith(`${sk}::name:`));
-  const byCode = Object.entries(mapping).filter(([k]) => k.startsWith(`${sk}::`) && !k.startsWith(`${sk}::name:`))
+  const byCode = Object.entries(mapping).filter(([k]) => k.startsWith(`${sk}::`) && !k.startsWith(`${sk}::name:`) && !k.startsWith(`${sk}::${FIX}`))
     .map(([k, v]) => [k.slice(sk.length + 2), v] as const);
   let changed = false;
   const items = doc.items.map((it) => {
@@ -480,6 +565,10 @@ export function patchItem(it: ParsedItem, patch: Partial<ParsedItem>): ParsedIte
   // отметка «проверено» — не правка: замечания разбора об ошибках остаются
   const onlyApproval = Object.keys(patch).length === 1 && 'approved' in patch;
   const next: ParsedItem = { ...it, ...patch, edited: onlyApproval ? it.edited : true };
+  if (!it.added && ('name' in patch || 'barcode' in patch)) {
+    next.readName = readNameOf(it);
+    next.readBarcode = readBarcodeOf(it);
+  }
   if ('name' in patch) {
     // исправили вручную — больше не заменяем названием из каталога; исходное из накладной сохраняем для поиска
     next.nameSource = 'manual';

@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { recognizeInvoice, isAbort } from './ocr/engine';
 import { parseDocument } from './core/parse';
 import { isPdf, pdfToPages } from './ocr/pdf';
-import { loadMapping, saveMapping, mapKey, itemMapCode, type MappingStore } from './core/mapping';
+import { loadMapping, saveMapping, type MappingStore } from './core/mapping';
 import { CatalogIndex, loadCatalog, saveCatalog, type CatalogItem } from './core/catalog';
 import { toReportBlob, type ExportSettings } from './core/export';
-import { issue, sourceName, type ParsedDoc, type ParsedItem } from './core/types';
+import { issue, type ParsedDoc, type ParsedItem } from './core/types';
 import {
-  applyCatalog, applyCatalogNames, applyMapping, fillBarcodeByName, applyUnitRules, bulkEdit, docSupplierKey, enrichDoc, findRelated, fixByTotals, isSamePage, attachPage, isContinuation, awaitsSheet, sameTable, newItem, patchItem, ruleFor,
+  applyCatalog, applyCatalogNames, applyMapping, applyFixes, learn, switchByName, fillBarcodeByName, applyUnitRules, bulkEdit, docSupplierKey, enrichDoc, findRelated, fixByTotals, isSamePage, attachPage, isContinuation, awaitsSheet, sameTable, newItem, patchItem, ruleFor,
   type BulkOp, type DocEntry,
 } from './app/model';
 import { loadSettings, saveSettings, downloadBlob } from './app/storage';
@@ -240,30 +240,23 @@ export default function App() {
     if (!current?.doc) return;
     const doc = current.doc;
     const item = doc.items[index];
+    // Ввели название у строки без штрихкода (например, добавленной вручную) — штрихкод ищется в каталоге по названию;
+    // исправили название на другой товар каталога — штрихкод меняется вместе с ним
+    const edited = patchItem(item, patch);
+    const after = 'name' in patch ? fillBarcodeByName(switchByName(edited, catalogRef.current), doc, catalogRef.current) : edited;
+    const learned = learn(mappingRef.current, doc, item, after, patch);
     // Новый штрихкод есть в каталоге — название сразу подтягивается из него
-    // Ввели название у строки без штрихкода (например, добавленной вручную) — штрихкод ищется в каталоге по названию
-    changeDoc(current.id, (d) => applyCatalogNames({
-      ...d,
-      items: d.items.map((it, i) => {
-        if (i !== index) return it;
-        const next = patchItem(it, patch);
-        return 'name' in patch ? fillBarcodeByName(next, d, catalogRef.current) : next;
-      }),
-    }, catalogRef.current));
-    // Штрихкод для кода поставщика (или названия, если кодов нет) — запоминаем
-    // и подставляем в другие открытые накладные
-    const code = itemMapCode(item);
-    if ('barcode' in patch && patch.barcode && code && item.barcodeSource !== 'invoice') {
+    changeDoc(current.id, (d) => {
+      const next = { ...d, items: d.items.map((it, i) => (i === index ? after : it)) };
+      return applyCatalogNames(learned ? applyFixes(next, learned.mapping) : next, catalogRef.current);
+    });
+    // Запомненное сразу подставляем и в другие открытые накладные этого поставщика
+    if (learned) {
       const sk = docSupplierKey(doc);
-      const m: MappingStore = {
-        ...mappingRef.current,
-        // название из накладной: с ним сравниваются строки следующих накладных
-        [mapKey(sk, code)]: { barcode: patch.barcode, name: sourceName(item), supplier: doc.supplier, updated: new Date().toISOString() },
-      };
-      setMapping(m);
+      setMapping(learned.mapping);
       setDocs((prev) => prev.map((d) => (d.doc && d.id !== current.id && docSupplierKey(d.doc) === sk
-        ? { ...d, doc: applyCatalogNames(applyMapping(d.doc, m), catalogRef.current) } : d)));
-      toast(item.code ? `Запомнено: код ${item.code} → ${patch.barcode}` : `Запомнено: «${sourceName(item)}» → ${patch.barcode}`);
+        ? { ...d, doc: applyCatalogNames(applyMapping(d.doc, learned.mapping), catalogRef.current) } : d)));
+      toast(learned.text);
     }
   };
 

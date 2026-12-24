@@ -259,6 +259,15 @@ export class CatalogIndex {
 
   get(barcode: string) { return this.byBarcode.get(barcode); }
 
+  /** Товар с точно таким названием (без учёта регистра, знаков и слова «Сигареты»), если он один */
+  byName(name: string): CatalogItem | undefined {
+    const key = (s: string) => normalizeName(s).replace(/^sigarety /, '');
+    const n = key(name);
+    if (n.length < 4) return undefined;
+    const found = this.items.filter((e) => key(e.item.name) === n);
+    return new Set(found.map((e) => e.item.barcode)).size === 1 ? found[0].item : undefined;
+  }
+
   /** Штрихкод по коду из накладной: NTIN «0200132903914» заведён в Sauda как «200132903914» */
   byCode(code: string): CatalogItem | undefined {
     const c = code.replace(/\D/g, '');

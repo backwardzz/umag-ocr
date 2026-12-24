@@ -49,6 +49,9 @@ export interface ParsedItem {
    * заменено названием из каталога: по нему ищем товар в каталоге и в справочнике.
    */
   invoiceName?: string;
+  /** Название и штрихкод, как их прочитал OCR, до исправления пользователем — по ним исправление запоминается */
+  readName?: string;
+  readBarcode?: string;
   /** Откуда name: catalog — из каталога Sauda по штрихкоду, manual — исправлено вручную; нет — из накладной */
   nameSource?: 'catalog' | 'manual';
   unit?: string;
