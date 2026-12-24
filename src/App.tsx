@@ -27,11 +27,7 @@ const NEXT_THEME: Record<ThemePref, ThemePref> = { auto: 'light', light: 'dark',
 let seq = 0;
 const newId = () => `d${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-const credit = (
-  <footer className="credit">
-    <a href="https://github.com/backwardzz/umag-ocr" target="_blank" rel="noreferrer" title="Исходный код на GitHub">Free &amp; open source</a> by danny
-  </footer>
-);
+const credit = <footer className="credit">by danny</footer>;
 
 export default function App() {
   const [docs, setDocs] = useState<DocEntry[]>([]);

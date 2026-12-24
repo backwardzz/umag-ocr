@@ -140,8 +140,6 @@ a.brand:hover { text-decoration: none; }
 
 /* ---------- подпись автора ---------- */
 .credit { padding: 24px 16px; text-align: center; font-size: 12.5px; color: var(--muted); }
-.credit a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
-.credit a:hover { color: var(--text); }
 
 /* ---------- загрузка ---------- */
 .upload {
