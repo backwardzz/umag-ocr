@@ -138,6 +138,11 @@ a.brand:hover { text-decoration: none; }
 .empty .upload { margin: 24px 0; }
 .empty__steps { text-align: left; display: grid; gap: 8px; max-width: 520px; margin: 0 auto 16px; padding-left: 22px; }
 
+/* ---------- подпись автора ---------- */
+.credit { padding: 24px 16px; text-align: center; font-size: 12.5px; color: var(--muted); }
+.credit a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.credit a:hover { color: var(--text); }
+
 /* ---------- загрузка ---------- */
 .upload {
   border: 2px dashed var(--border-strong); border-radius: 12px; background: var(--surface);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CatalogIndex } from '../core/catalog';
 import type { ParsedDoc, ParsedItem } from '../core/types';
 import { buildRows, exportFileName, mergedLineCount, toTsv, toXlsxBlob, toReportBlob, type ExportSettings } from '../core/export';
-import { approveAll, isContinuation, summarize, money, qtyFmt, type BulkOp, type DocEntry } from './model';
+import { approveAll, isContinuation, ocrStatus, summarize, money, qtyFmt, type BulkOp, type DocEntry } from './model';
 import { ItemsTable } from './ItemsTable';
 import { BulkBar } from './BulkBar';
 import { PhotoViewer } from './PhotoViewer';
@@ -132,6 +132,7 @@ export function DocView({ entry, settings, catalog, onDocChange, onItemChange, o
   }
 
   const s = summarize(doc, catalog);
+  const ocr = ocrStatus(doc);
   const rows = buildRows(doc, settings);
   const dataRows = rows.length - (settings.header ? 1 : 0);
   const merged = mergedLineCount(doc);
@@ -223,6 +224,7 @@ export function DocView({ entry, settings, catalog, onDocChange, onItemChange, o
             Одинаковые товары сложены: {dataRows} строк в файле
           </span>
         )}
+        {ocr && <span className="chip" title={ocr.title}>{ocr.text}</span>}
       </div>
       {isContinuation(doc) && joinTargets.length > 0 && (
         <div className="join-bar">

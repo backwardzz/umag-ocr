@@ -10,7 +10,7 @@
 import type { Gray } from './image';
 import type { OcrLine, OcrPage, OcrStrip } from './ocrTypes';
 import { parseDocument, planStrips, type FormatHint } from './parse';
-import type { ParsedDoc } from './types';
+import type { OcrRun, ParsedDoc } from './types';
 
 export interface RecognizeOptions {
   /** tessedit_char_whitelist; пусто — без ограничений */
@@ -106,19 +106,21 @@ export async function recognizeWithBackup(
 ): Promise<{ page: OcrPage; doc: ParsedDoc; image: Gray }> {
   const { onStage, onBackup, rotated, hint, wider, isAbort } = opts;
   const main = await recognizePage(image, extra, recognize, onStage, rotated, hint, wider);
-  if (totalsMatch(main.doc)) return main;
+  const by = <T extends { doc: ParsedDoc }>(r: T, run: OcrRun): T => ({ ...r, doc: { ...r.doc, ocr: [run] } });
+  if (totalsMatch(main.doc)) return by(main, { engine: 'tesseract' });
   onBackup?.();
   try {
     // Берём тот вариант обработки фото (поворот, край листа), который выбрал основной движок:
     // ещё один полный прогон второго движка удваивал бы ожидание
     const { rules, charHeight } = main.page;
     const alt = await recognizePage(main.image, { rules, charHeight }, backup, undefined, rotated, hint);
-    if (docScore(alt.doc) > docScore(main.doc)) return { ...alt, page: { ...alt.page, engine: 'paddle' } };
+    if (docScore(alt.doc) > docScore(main.doc)) return by({ ...alt, page: { ...alt.page, engine: 'paddle' as const } }, { engine: 'paddle' });
   } catch (err) {
     if (isAbort?.(err)) throw err;
     console.warn('Второй движок OCR недоступен:', err);
+    return by(main, { engine: 'tesseract', second: 'failed' });
   }
-  return main;
+  return by(main, { engine: 'tesseract', second: 'kept' });
 }
 
 const totalsMatch = (doc: ParsedDoc) => doc.issues.some((i) => i.kind === 'totals' && i.level === 'info');

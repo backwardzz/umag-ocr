@@ -1,7 +1,7 @@
 import { isValidEan, round2, near } from '../core/numbers';
 import { FIX, fixKey, itemMapCode, mapKey, readBarcodeOf, readNameOf, sameReading, supplierKey, type MapEntry, type MappingStore } from '../core/mapping';
 import { nameSimilarity, normalizeName, type CatalogIndex } from '../core/catalog';
-import { issue, sourceName, type Issue, type ParsedDoc, type ParsedItem } from '../core/types';
+import { issue, sourceName, type Issue, type OcrRun, type ParsedDoc, type ParsedItem } from '../core/types';
 import type { UnitRule } from '../core/export';
 
 export type DocStatus = 'queued' | 'processing' | 'done' | 'error';
@@ -113,6 +113,22 @@ export function attachPage(d: DocEntry, page: ParsedDoc, ...photo: PagePhoto[]):
   return { doc: mergePages(d.doc, page), fileName: main.fileName, fileUrl: main.fileUrl, processedUrl: main.processedUrl, extraPages: rest };
 }
 
+const OCR_NAME: Record<OcrRun['engine'], string> = { tesseract: 'Tesseract', paddle: 'PaddleOCR' };
+
+/** Отметка «каким OCR распознано»: короткая подпись и пояснение по листам */
+export function ocrStatus(doc: ParsedDoc): { text: string; title: string } | undefined {
+  const runs = doc.ocr;
+  if (!runs?.length) return undefined;
+  const names = [...new Set(runs.map((r) => OCR_NAME[r.engine]))].join(' + ');
+  const note = runs.some((r) => r.second === 'failed') ? ' · вторая проверка не удалась'
+    : runs.some((r) => r.second === 'kept') ? ' · перепроверено' : '';
+  const about = (r: OcrRun) => (r.engine === 'paddle' ? 'PaddleOCR — Tesseract прочитал хуже, итог не сошёлся'
+    : r.second === 'kept' ? 'Tesseract — итог не сошёлся, но PaddleOCR прочитал не лучше'
+      : r.second === 'failed' ? 'Tesseract — итог не сошёлся, а PaddleOCR не запустился (нужен интернет при первой загрузке)'
+        : 'Tesseract — итог сошёлся сразу');
+  return { text: `OCR: ${names}${note}`, title: runs.map((r, i) => (runs.length > 1 ? `Лист ${i + 1}: ` : '') + about(r)).join('\n') };
+}
+
 const FORMAT_GUESS =/^Формат накладной не распознан/;
 
 /** Склеивает листы одной накладной; лист с «Итого» (последний) остаётся в конце */
@@ -135,6 +151,7 @@ export function mergePages(a: ParsedDoc, b: ParsedDoc): ParsedDoc {
     issues: [...a.issues, ...bIssues].filter((x, i, all) => x.kind !== 'totals' && x.kind !== 'vat-total' && all.findIndex((y) => y.text === x.text) === i),
     pages: (a.pages ?? 1) + (b.pages ?? 1),
     pageSizes: [...sizes.slice(0, at), ...pageSizes(b), ...sizes.slice(at)],
+    ocr: a.ocr && b.ocr ? [...a.ocr.slice(0, at), ...b.ocr, ...a.ocr.slice(at)] : a.ocr ?? b.ocr,
   };
   return fixByTotals(merged);
 }

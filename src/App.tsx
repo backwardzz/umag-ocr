@@ -27,6 +27,12 @@ const NEXT_THEME: Record<ThemePref, ThemePref> = { auto: 'light', light: 'dark',
 let seq = 0;
 const newId = () => `d${Date.now().toString(36)}${(seq++).toString(36)}`;
 
+const credit = (
+  <footer className="credit">
+    <a href="https://github.com/backwardzz/umag-ocr" target="_blank" rel="noreferrer" title="Исходный код на GitHub">Free &amp; open source</a> by danny
+  </footer>
+);
+
 export default function App() {
   const [docs, setDocs] = useState<DocEntry[]>([]);
   const [theme, setTheme] = useTheme();
@@ -98,7 +104,7 @@ export default function App() {
           const page = { fileName: self.fileName, fileUrl: self.fileUrl, processedUrl: res.processedUrl };
           const target = rel.target;
           // лист без шапки — заново разбираем форматом первого листа (разметка столбцов та же)
-          const sheet = isContinuation(doc) && target.doc?.supplier ? prepare(parseDocument(res.page, { supplier: target.doc.supplier })) : doc;
+          const sheet = isContinuation(doc) && target.doc?.supplier ? prepare({ ...parseDocument(res.page, { supplier: target.doc.supplier }), ocr: doc.ocr }) : doc;
           setDocs((prev) => prev.filter((d) => d.id !== id).map((d) => (d.id === target.id ? { ...d, ...attachPage(d, sheet, page) } : d)));
           setSelected((cur) => (cur === id ? target.id : cur));
           files.current.delete(id);
@@ -331,6 +337,7 @@ export default function App() {
             <FormatsList />
             <p className="muted small">Многостраничную накладную загрузите всеми фото — листы склеятся сами. Или откройте первый лист и нажмите «Добавить лист».</p>
           </details>
+          {credit}
         </main>
       ) : (
         <div className="layout">
@@ -362,6 +369,7 @@ export default function App() {
             ) : (
               <p className="muted pad">Выберите накладную слева</p>
             )}
+            {credit}
           </main>
         </div>
       )}

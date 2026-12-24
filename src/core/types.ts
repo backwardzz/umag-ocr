@@ -79,6 +79,13 @@ export interface ParsedItem {
   raw?: string;
 }
 
+/** Каким движком OCR прочитан лист */
+export interface OcrRun {
+  engine: 'tesseract' | 'paddle';
+  /** Второй движок запускался, но остался первый: прочитал не лучше (kept) или не загрузился (failed) */
+  second?: 'kept' | 'failed';
+}
+
 export interface ParsedDoc {
   /** Идентификатор формата/парсера */
   format: string;
@@ -94,6 +101,8 @@ export interface ParsedDoc {
   pages?: number;
   /** Сколько строк на каждом склеенном листе, по порядку листов */
   pageSizes?: number[];
+  /** Чем распознан каждый лист, по порядку листов */
+  ocr?: OcrRun[];
 }
 
 export const issue = (level: IssueLevel, text: string, kind?: string): Issue => (kind ? { level, text, kind } : { level, text });

@@ -4,6 +4,7 @@
  */
 import { fixLookalikes, splitWords, wordsToLines, type CharAt } from '../src/core/paddle';
 import { recognizeWithBackup, type Recognizer } from '../src/core/pipeline';
+import { mergePages, ocrStatus } from '../src/app/model';
 import type { OcrLine } from '../src/core/ocrTypes';
 
 let fails = 0;
@@ -37,15 +38,22 @@ const spy = (r: Recognizer): Recognizer => (g, o) => { asked = true; return r(g,
 
 let r = await run(page('5500,00'), spy(reads([])));
 check(r.doc.items.length === 3 && !asked, 'итог сошёлся — второй движок не запускается');
+const first = r.doc;
+const status = () => ocrStatus(r.doc)?.text;
+check(status() === 'OCR: Tesseract', 'отметка: Tesseract');
 r = await run(page('9900,00'), spy(reads(page('5500,00'))));
 check(asked && r.page.engine === 'paddle' && r.doc.totals?.sum === 5500, 'итог не сошёлся — берётся сошедшийся результат второго движка');
+check(status() === 'OCR: PaddleOCR', 'отметка: PaddleOCR');
+check(ocrStatus(mergePages(first, r.doc))?.text === 'OCR: Tesseract + PaddleOCR', 'листы прочитаны разными движками — в отметке оба');
 r = await run(page('9900,00'), reads([]));
 check(!r.page.engine && r.doc.items.length === 3, 'второй движок прочитал хуже — остаётся первый');
+check(status() === 'OCR: Tesseract · перепроверено', 'отметка: перепроверено');
 const warn = console.warn;
 console.warn = () => undefined;
 r = await run(page('9900,00'), async () => { throw new Error('нет сети'); });
 console.warn = warn;
 check(!r.page.engine && r.doc.items.length === 3, 'второй движок не загрузился — остаётся первый');
+check(status() === 'OCR: Tesseract · вторая проверка не удалась', 'отметка: вторая проверка не удалась');
 let aborted = false;
 await run(page('9900,00'), async () => { throw new Error('отмена'); }, () => true).catch(() => { aborted = true; });
 check(aborted, 'отмена во время перепроверки не теряется');
