@@ -30,7 +30,8 @@ export function BulkBar({ items, selected, onSelect, rules, onBulk, canUndo, onU
   const [unit, setUnit] = useState('шт');
 
   const all = useMemo(() => items.map((_, i) => i), [items]);
-  const targets = selected.size ? [...selected].sort((a, b) => a - b) : all;
+  // выбор сбрасывается уже после отрисовки: удалённой строки в нём может на миг не быть
+  const targets = selected.size ? [...selected].filter((i) => i < items.length).sort((a, b) => a - b) : all;
   const scope = selected.size ? `к выбранным (${selected.size})` : `ко всем строкам (${items.length})`;
 
   // Единицы в накладной — для быстрого выбора строк «все блоки»

@@ -25,7 +25,11 @@ jobs:
           cache: npm
       # postinstall скачивает движок OCR и модели rus/eng в public/tesseract
       - run: npm ci
+      # проверки до публикации: если что-то сломано, на сайте остаётся прежняя версия
+      - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

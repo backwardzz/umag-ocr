@@ -1,3 +1,4 @@
+import { useEscape } from './useEscape';
 import { useMemo, useRef, useState } from 'react';
 import { COLUMN_LABELS, DEFAULT_UNIT_RULES, type ExportColumn, type ExportSettings, type UnitRule } from '../core/export';
 import { exportMappingJson, parseMappingJson, type MappingStore } from '../core/mapping';
@@ -50,6 +51,7 @@ export function SettingsDrawer(p: Props) {
     return t ? all.filter(([k, v]) => k.toLowerCase().includes(t) || v.barcode.includes(t) || (v.name ?? '').toLowerCase().includes(t)) : all;
   }, [p.mapping, q]);
 
+  useEscape(p.open, p.onClose);
   if (!p.open) return null;
   const ordered = [...s.columns, ...ALL_COLUMNS.filter((c) => !s.columns.includes(c))];
 

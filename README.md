@@ -154,12 +154,15 @@ npm run preview    # проверить сборку локально
 ## Разработка и тесты
 
 ```bash
-npm test                              # парсеры и Excel на сохранённых результатах OCR (samples/*.ocr.json), быстро
+npm test                              # логика, данные, Excel, обработка фото; форматы — на сохранённых результатах OCR (samples/*.ocr.json), быстро
+npm run build && npm run test:e2e     # готовая сборка в браузере с настоящим OCR на выдуманной накладной, около минуты
+                                      # (один раз: npx playwright install chromium)
 npm run ocr -- samples/1.jpg --text   # полный конвейер в Node (--no-backup — без перепроверки Tesseract): картинка после обработки в out/, результат в samples/1.ocr.json
 ```
 
 - `http://localhost:5178/?demo=1,2,3` (только `npm run dev`) — сразу загружает `samples/1.jpg`, `2.jpg`, `3.jpg`.
 - В dev-режиме результат OCR из браузера лежит в `globalThis.__ocrPages`. Сохранить его как тестовый пример: `fetch('/__save-ocr?name=1-browser', {method:'POST', body: JSON.stringify(__ocrPages[0])})`. Tesseract в браузере и в Node даёт немного разный текст, поэтому полезно тестировать оба варианта.
+- При push в `main` обе команды выполняются на GitHub до публикации; если проверка не прошла, на сайте остаётся прежняя версия. Папки `samples/` там нет, поэтому форматы поставщиков проверяются только на этом компьютере.
 - `samples/` в `.gitignore`: там реальные накладные с БИН и суммами.
 
 ## Ограничения

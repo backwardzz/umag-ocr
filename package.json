@@ -10,7 +10,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "ocr": "tsx scripts/ocr-cli.ts",
-    "test": "tsx scripts/test-units.ts && tsx scripts/test-backup.ts && tsx scripts/test-catalog-names.ts && tsx scripts/test-parsers.ts",
+    "test": "tsx scripts/test-units.ts && tsx scripts/test-backup.ts && tsx scripts/test-catalog-names.ts && tsx scripts/test-data.ts && tsx scripts/test-image.ts && tsx scripts/test-parsers.ts",
+    "test:e2e": "playwright test",
     "catalog": "tsx scripts/eval-catalog.ts",
     "apk": "npm run build && npx cap sync android && cd android && gradlew.bat assembleDebug"
   },
@@ -29,6 +30,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^6.2.0",
+    "@playwright/test": "^1.64.0",
     "@types/node": "^20.14.0",
     "@types/pngjs": "^6.0.5",
     "@types/react": "^18.3.3",

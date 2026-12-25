@@ -1,7 +1,9 @@
 import { IconX } from './Icons';
 import { FormatsList, FORMATS_COUNT } from './FormatsList';
+import { useEscape } from './useEscape';
 
 export function HelpModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  useEscape(open, onClose);
   if (!open) return null;
   return (
     <div className="drawer-backdrop" onClick={onClose}>

@@ -127,7 +127,9 @@ export function buildRows(doc: ParsedDoc, s: ExportSettings): (string | number)[
 
 export function toTsv(rows: (string | number)[][]): string {
   // Десятичный разделитель — точка: Sauda — веб-приложение, парсит как JS-число
-  return rows.map((r) => r.map((v) => String(v).replace(/[\t\n]/g, ' ')).join('\t')).join('\n');
+  // Текст, начинающийся с «=», «+», «-» или «@», Excel при вставке выполнит как формулу — убираем эти знаки
+  const text = (v: string) => v.replace(/[\t\r\n]+/g, ' ').replace(/^[\s=+\-@]+/, '');
+  return rows.map((r) => r.map((v) => (typeof v === 'string' ? text(v) : String(v))).join('\t')).join('\n');
 }
 
 export function toXlsxBlob(rows: (string | number)[][], columns: ExportColumn[], sheetName = 'Приемка'): Blob {
