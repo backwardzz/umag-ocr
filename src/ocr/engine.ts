@@ -1,7 +1,7 @@
 /**
  * Распознавание фото накладной в браузере:
- * фото -> (воркер) предобработка -> Tesseract (rus+eng) в два прохода -> разбор формата;
- * итог не сошёлся -> то же фото читает PaddleOCR, остаётся лучший разбор.
+ * фото -> (воркер) предобработка -> PaddleOCR в два прохода -> разбор формата;
+ * разбор вызывает сомнения или PaddleOCR не запустился -> то же фото читает Tesseract (rus+eng), остаётся лучший разбор.
  */
 import { createWorker, type Worker as TessWorker, PSM } from 'tesseract.js';
 import { Capacitor } from '@capacitor/core';
@@ -76,7 +76,7 @@ function preprocessInWorker(img: ImageData, keepPaperBorder = false): Promise<Pr
 
 let paddleWorker: Worker | null = null;
 let paddleSeq = 0;
-/** Второй движок: воркер создаётся при первом обращении, тогда же скачиваются движок и модели */
+/** Основной движок: воркер создаётся при первом обращении, тогда же скачиваются движок и модели */
 function paddleInWorker(g: Gray, whitelist?: string): Promise<OcrLine[]> {
   const w = (paddleWorker ??= new Worker(new URL('./paddle.worker.ts', import.meta.url), { type: 'module' }));
   const id = ++paddleSeq;
@@ -96,7 +96,7 @@ function paddleInWorker(g: Gray, whitelist?: string): Promise<OcrLine[]> {
   });
 }
 
-/** Движок занимает сотни мегабайт — после перепроверки память телефона освобождаем */
+/** Движок занимает сотни мегабайт — когда фото в очереди кончились, память телефона освобождаем */
 function stopPaddle() {
   paddleWorker?.terminate();
   paddleWorker = null;
@@ -145,7 +145,8 @@ function stopWorkers() {
   ppWorker = null;
 }
 
-/** Очередь: Tesseract-воркер один, поэтому распознаём строго по одному фото */
+/** Очередь: движки занимают всю память и ядра, поэтому распознаём строго по одному фото */
+let waiting = 0;
 let chain: Promise<unknown> = Promise.resolve();
 
 /** signal — отмена: фото в очереди просто пропускается, идущее распознавание останавливается сразу */
@@ -156,7 +157,6 @@ export function recognizeInvoice(file: Blob, onProgress: Progress, signal?: Abor
   const work = async (): Promise<RecognizeResult> => {
     try {
       onProgress('Подготовка изображения', 0.02);
-      const tessReady = getTesseract();
       const img = await loadImageData(file);
       check();
       onProgress('Выравнивание и очистка фото', 0.05);
@@ -166,14 +166,29 @@ export function recognizeInvoice(file: Blob, onProgress: Progress, signal?: Abor
       for (let i = 0; i < image.d.length; i++) image.d[i] = pre.rgba[i * 4];
       const processedPng = await grayToPng(image);
       onProgress('Загрузка OCR-движка', 0.15);
-      const tess = await tessReady;
-      check();
 
       // Первый проход (вся страница) — до 70% прогресса, второй (столбцы) — остальное
       let pass = 0;
-      onTessProgress = (p) => !signal?.aborted && onProgress(pass === 0 ? 'Распознавание текста' : 'Уточнение чисел по столбцам', pass === 0 ? 0.2 + p * 0.5 : 0.7);
-      const recognize: Recognizer = async (g, opts) => {
+      /** Разбор вызвал сомнения — идёт перепроверка Tesseract */
+      let rechecking = false;
+      const RECHECK = 'Есть сомнения — перепроверяем вторым способом';
+      const paddle: Recognizer = async (g, opts) => {
         check();
+        if (pass === 0) onProgress('Распознавание текста', 0.25);
+        const lines = await paddleInWorker(g, opts.whitelist);
+        check();
+        pass++;
+        return lines;
+      };
+      const tesseract: Recognizer = async (g, opts) => {
+        check();
+        const tess = await getTesseract();
+        check();
+        onTessProgress = (p) => {
+          if (signal?.aborted) return;
+          if (rechecking) onProgress(RECHECK, Math.min(0.98, 0.72 + (pass ? 0.18 : p * 0.18)));
+          else onProgress(pass === 0 ? 'Распознавание текста' : 'Уточнение чисел по столбцам', pass === 0 ? 0.2 + p * 0.5 : 0.7);
+        };
         await tess.setParameters({ tessedit_char_whitelist: opts.whitelist ?? '' });
         const png = g === image ? processedPng : await grayToPng(g);
         const { data } = await tess.recognize(png, {}, { text: true, blocks: true });
@@ -185,17 +200,15 @@ export function recognizeInvoice(file: Blob, onProgress: Progress, signal?: Abor
         for (let i = 0; i < g.d.length; i++) g.d[i] = p.rgba[i * 4];
         return g;
       };
-      let backupPass = 0;
-      const backup: Recognizer = async (g, opts) => {
-        check();
-        const lines = await paddleInWorker(g, opts.whitelist);
-        check();
-        onProgress('Итог не сошёлся — перепроверяем вторым способом', Math.min(0.98, 0.72 + ++backupPass * 0.03));
-        return lines;
-      };
-      const { page, doc, image: used } = await recognizeWithBackup(image, { rules: pre.rules, charHeight: pre.charHeight }, recognize, backup, {
+      const { page, doc, image: used } = await recognizeWithBackup(image, { rules: pre.rules, charHeight: pre.charHeight }, { name: 'paddle', recognize: paddle }, { name: 'tesseract', recognize: tesseract }, {
         onStage: (stage, f) => { if (!signal?.aborted) onProgress(stage, 0.7 + f * 0.28); },
-        onBackup: () => { onTessProgress = null; onProgress('Итог не сошёлся — перепроверяем вторым способом', 0.72); },
+        onSecond: (why) => {
+          pass = 0;
+          rechecking = why === 'doubt';
+          if (rechecking) onProgress(RECHECK, 0.72);
+          // сломанный воркер не оставляем: на следующем фото PaddleOCR попробует запуститься заново
+          else stopPaddle();
+        },
         isAbort,
         hint,
         rotated: async (cw) => {
@@ -218,7 +231,7 @@ export function recognizeInvoice(file: Blob, onProgress: Progress, signal?: Abor
       onProgress('Готово', 1);
       return { page, doc, processedUrl: URL.createObjectURL(shownPng) };
     } finally {
-      if (!signal?.aborted) { onTessProgress = null; stopPaddle(); }
+      if (!signal?.aborted) { onTessProgress = null; if (!waiting) stopPaddle(); }
     }
   };
   const run = (): Promise<RecognizeResult> => {
@@ -231,7 +244,9 @@ export function recognizeInvoice(file: Blob, onProgress: Progress, signal?: Abor
       work().then(resolve, (e) => reject(signal.aborted ? abortError() : e)).finally(() => signal.removeEventListener('abort', onAbort));
     });
   };
-  const p = chain.then(run, run);
+  waiting++;
+  const next = () => { waiting--; return run(); };
+  const p = chain.then(next, next);
   chain = p.catch(() => undefined);
   return p;
 }

@@ -82,8 +82,8 @@ export interface ParsedItem {
 /** Каким движком OCR прочитан лист */
 export interface OcrRun {
   engine: 'tesseract' | 'paddle';
-  /** Второй движок запускался, но остался первый: прочитал не лучше (kept) или не загрузился (failed) */
-  second?: 'kept' | 'failed';
+  /** Другой движок тоже запускался, но прочитал не лучше (worse) или не загрузился (failed) */
+  other?: 'worse' | 'failed';
 }
 
 export interface ParsedDoc {

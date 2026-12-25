@@ -120,12 +120,14 @@ export function ocrStatus(doc: ParsedDoc): { text: string; title: string } | und
   const runs = doc.ocr;
   if (!runs?.length) return undefined;
   const names = [...new Set(runs.map((r) => OCR_NAME[r.engine]))].join(' + ');
-  const note = runs.some((r) => r.second === 'failed') ? ' · вторая проверка не удалась'
-    : runs.some((r) => r.second === 'kept') ? ' · перепроверено' : '';
-  const about = (r: OcrRun) => (r.engine === 'paddle' ? 'PaddleOCR — Tesseract прочитал хуже, итог не сошёлся'
-    : r.second === 'kept' ? 'Tesseract — итог не сошёлся, но PaddleOCR прочитал не лучше'
-      : r.second === 'failed' ? 'Tesseract — итог не сошёлся, а PaddleOCR не запустился (нужен интернет при первой загрузке)'
-        : 'Tesseract — итог сошёлся сразу');
+  const note = runs.some((r) => r.other === 'failed') ? ' · второй OCR не запустился'
+    : runs.some((r) => r.engine === 'paddle' && r.other) ? ' · перепроверено' : '';
+  const about = (r: OcrRun) => (r.engine === 'paddle'
+    ? !r.other ? 'PaddleOCR — всё сошлось сразу'
+      : r.other === 'worse' ? 'PaddleOCR — были сомнения, но Tesseract прочитал не лучше'
+        : 'PaddleOCR — были сомнения, а Tesseract для перепроверки не запустился'
+    : r.other === 'failed' ? 'Tesseract — PaddleOCR не запустился (нужен интернет, чтобы загрузить движок)'
+      : 'Tesseract — прочитал лучше, чем PaddleOCR');
   return { text: `OCR: ${names}${note}`, title: runs.map((r, i) => (runs.length > 1 ? `Лист ${i + 1}: ` : '') + about(r)).join('\n') };
 }
 

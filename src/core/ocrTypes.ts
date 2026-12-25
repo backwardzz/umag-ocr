@@ -37,7 +37,7 @@ export interface OcrPage {
   lines: OcrLine[];
   strips?: OcrStrip[];
   /** Чем прочитано, если не Tesseract */
-  engine?: 'paddle';
+  engine?: 'tesseract' | 'paddle';
   /** Линии таблицы, найденные при предобработке */
   rules?: { h: number[]; v: number[] };
   /** Примерная высота символа на обработанном изображении */

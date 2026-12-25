@@ -97,13 +97,13 @@ await worker.setParameters({
   user_defined_dpi: '300',
 });
 
-const recognize: Recognizer = async (img, opts) => {
+const tesseractRead: Recognizer = async (img, opts) => {
   await worker.setParameters({ tessedit_char_whitelist: opts.whitelist ?? '' });
   const { data } = await worker.recognize(toPng(img), {}, { text: true, blocks: true });
   return toOcrPage(data, img.w, img.h).lines;
 };
 
-/** Второй движок (PaddleOCR) — как в браузере: загружается, только если итог не сошёлся */
+/** Основной движок (PaddleOCR); Tesseract перепроверяет, только если разбор вызывает сомнения */
 ort.env.wasm.numThreads = 1; // как в браузере
 ort.env.wasm.wasmBinary = new Uint8Array(fs.readFileSync('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm')).buffer; // fetch в Node не читает файлы
 let paddle: Promise<PaddleModels> | undefined;
@@ -114,7 +114,7 @@ const session = async (f: string): Promise<RunModel> => {
     return { data: out.data as Float32Array, dims: out.dims };
   };
 };
-const backup: Recognizer = async (img, opts) => {
+const paddleRead: Recognizer = async (img, opts) => {
   paddle ??= (async () => ({ dict: JSON.parse(fs.readFileSync('public/paddle/dict.json', 'utf8')) as string[], det: await session('det.onnx'), rec: await session('rec.onnx') }))();
   return paddleRecognize(img, await paddle, opts.whitelist);
 };
@@ -137,8 +137,8 @@ for (const file of files) {
     return p.borderAdded ? { image: p.image, extra: { rules: p.rules, charHeight: p.charHeight * p.scale } } : null;
   };
   const { page, doc, image } = args.includes('--no-backup')
-    ? await recognizePage(pre.image, extra, recognize, undefined, rotated, hint, wider)
-    : await recognizeWithBackup(pre.image, extra, recognize, backup, { rotated, hint, wider });
+    ? await recognizePage(pre.image, extra, paddleRead, undefined, rotated, hint, wider)
+    : await recognizeWithBackup(pre.image, extra, { name: 'paddle', recognize: paddleRead }, { name: 'tesseract', recognize: tesseractRead }, { rotated, hint, wider });
   if (image !== pre.image) fs.writeFileSync(path.join('out', `${base}.pre.png`), toPng(image));
   const t2 = Date.now();
   fs.writeFileSync(file.replace(/\.\w+$/, '.ocr.json'), JSON.stringify(page, null, 1));

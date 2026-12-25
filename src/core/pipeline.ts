@@ -5,7 +5,7 @@
  *     «только цифры». Так Tesseract не путает цифры с буквами и не смешивает
  *     соседние столбцы; прочтения обоих проходов голосуют при сверке строки.
  *  3. Разбор накладной.
- *  4. Если итог не сошёлся — всё то же вторым движком (PaddleOCR), берётся лучший результат.
+ *  4. Если разбор вызывает сомнения — всё то же вторым движком, берётся лучший результат.
  */
 import type { Gray } from './image';
 import type { OcrLine, OcrPage, OcrStrip } from './ocrTypes';
@@ -46,6 +46,7 @@ export function textQuality(lines: OcrLine[]): number {
   return n;
 }
 
+type Recognized = { page: OcrPage; doc: ParsedDoc; image: Gray };
 type PageExtra = Pick<OcrPage, 'rules' | 'charHeight'>;
 /** Предобработанное фото, повёрнутое на 90° по часовой стрелке (cw) или против */
 export type Rotated = (cw: boolean) => Promise<{ image: Gray; extra: PageExtra }>;
@@ -88,42 +89,61 @@ export async function recognizePage(
   return best;
 }
 
+/** Движок OCR с именем — оно попадает в отметку «чем распознано» */
+export interface Engine { name: OcrRun['engine']; recognize: Recognizer }
+
 /**
- * Распознавание с перепроверкой: если с основным движком сумма строк не сошлась с «Итого» (или итог не найден),
+ * Распознавание с перепроверкой: если разбор основного движка вызывает сомнения (см. trusted),
  * фото читает второй движок, и остаётся более правдоподобный разбор целиком (при равенстве — основной).
- * Второй движок необязателен: не загрузился — работаем с тем, что есть. isAbort — ошибка отмены, её не глотаем.
+ * Любой из движков может не запуститься (нет сети, мало памяти) — тогда работает другой.
+ * isAbort — ошибка отмены, её не глотаем.
  */
 export async function recognizeWithBackup(
-  image: Gray, extra: PageExtra, recognize: Recognizer, backup: Recognizer,
+  image: Gray, extra: PageExtra, first: Engine, second: Engine,
   opts: {
     onStage?: (stage: string, fraction: number) => void;
-    onBackup?: () => void;
+    /** Включается второй движок: разбор первого вызывает сомнения (doubt) или первый не запустился (failed) */
+    onSecond?: (why: 'doubt' | 'failed') => void;
     rotated?: Rotated;
     hint?: FormatHint;
     wider?: () => Promise<{ image: Gray; extra: PageExtra } | null>;
     isAbort?: (err: unknown) => boolean;
   } = {},
-): Promise<{ page: OcrPage; doc: ParsedDoc; image: Gray }> {
-  const { onStage, onBackup, rotated, hint, wider, isAbort } = opts;
-  const main = await recognizePage(image, extra, recognize, onStage, rotated, hint, wider);
-  const by = <T extends { doc: ParsedDoc }>(r: T, run: OcrRun): T => ({ ...r, doc: { ...r.doc, ocr: [run] } });
-  if (totalsMatch(main.doc)) return by(main, { engine: 'tesseract' });
-  onBackup?.();
+): Promise<Recognized> {
+  const { onStage, onSecond, rotated, hint, wider, isAbort } = opts;
+  const by = (r: Recognized, engine: OcrRun['engine'], other?: OcrRun['other']): Recognized =>
+    ({ ...r, page: { ...r.page, engine }, doc: { ...r.doc, ocr: [other ? { engine, other } : { engine }] } });
+  let main: Recognized;
   try {
-    // Берём тот вариант обработки фото (поворот, край листа), который выбрал основной движок:
-    // ещё один полный прогон второго движка удваивал бы ожидание
-    const { rules, charHeight } = main.page;
-    const alt = await recognizePage(main.image, { rules, charHeight }, backup, undefined, rotated, hint);
-    if (docScore(alt.doc) > docScore(main.doc)) return by({ ...alt, page: { ...alt.page, engine: 'paddle' as const } }, { engine: 'paddle' });
+    main = await recognizePage(image, extra, first.recognize, onStage, rotated, hint, wider);
   } catch (err) {
     if (isAbort?.(err)) throw err;
-    console.warn('Второй движок OCR недоступен:', err);
-    return by(main, { engine: 'tesseract', second: 'failed' });
+    console.warn(`OCR ${first.name} недоступен:`, err);
+    onSecond?.('failed');
+    return by(await recognizePage(image, extra, second.recognize, onStage, rotated, hint, wider), second.name, 'failed');
   }
-  return by(main, { engine: 'tesseract', second: 'kept' });
+  if (trusted(main.doc)) return by(main, first.name);
+  onSecond?.('doubt');
+  try {
+    // Полный прогон с исходного фото: вариант обработки (поворот, край листа), удобный одному движку,
+    // другому часто мешает — на нём второй читал хуже, чем мог
+    const alt = await recognizePage(image, extra, second.recognize, undefined, rotated, hint, wider);
+    return docScore(alt.doc) > docScore(main.doc) ? by(alt, second.name, 'worse') : by(main, first.name, 'worse');
+  } catch (err) {
+    if (isAbort?.(err)) throw err;
+    console.warn(`OCR ${second.name} недоступен:`, err);
+    return by(main, first.name, 'failed');
+  }
 }
 
 const totalsMatch = (doc: ParsedDoc) => doc.issues.some((i) => i.kind === 'totals' && i.level === 'info');
+
+/**
+ * Разбору можно верить без перепроверки: итог сошёлся, к строкам нет замечаний, поставщик определён.
+ * Одного итога мало: при сдвиге столбцов неверные числа иногда сходятся с другим числом из строки «Итого».
+ */
+export const trusted = (doc: ParsedDoc) => totalsMatch(doc) && !!doc.supplier
+  && !doc.items.some((it) => it.issues.some((i) => i.level !== 'info'));
 
 /** Насколько разбор правдоподобен: сошёлся ли итог, сколько предупреждений и ошибок (в шапке и в строках) */
 export function docScore(doc: ParsedDoc): number {
@@ -131,6 +151,7 @@ export function docScore(doc: ParsedDoc): number {
   const totals = doc.issues.find((i) => i.kind === 'totals');
   let s = totals?.level === 'info' ? 1000 : totals?.level === 'warn' ? 300 : 0;
   const all = [...doc.issues.filter((i) => i.kind !== 'totals'), ...doc.items.flatMap((it) => it.issues)];
+  if (!doc.supplier) s -= 10;
   for (const i of all) s -= i.level === 'error' ? 20 : i.level === 'warn' ? 5 : 0;
   return s;
 }
